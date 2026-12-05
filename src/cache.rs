@@ -14,8 +14,10 @@ use tokio::sync::RwLock;
 
 #[derive(Serialize, Clone)]
 pub struct CachedGuild {
-	id: String,
-	name: String,
+	pub id: String,
+	pub name: String,
+	#[serde(skip)]
+	pub icon_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -41,6 +43,12 @@ pub fn guild_cache() -> &'static RwLock<Vec<CachedGuild>> {
 	CACHE.get_or_init(|| RwLock::new(Vec::new()))
 }
 
+/// channel id -> channel name
+pub fn channel_name_cache() -> &'static RwLock<std::collections::HashMap<String, String>> {
+	static CACHE: OnceLock<RwLock<std::collections::HashMap<String, String>>> = OnceLock::new();
+	CACHE.get_or_init(Default::default)
+}
+
 pub fn soundboard_sounds_cache() -> &'static RwLock<Vec<CachedSoundboardSound>> {
 	static CACHE: OnceLock<RwLock<Vec<CachedSoundboardSound>>> = OnceLock::new();
 	CACHE.get_or_init(|| RwLock::new(Vec::new()))
@@ -62,6 +70,7 @@ pub async fn update_guild_cache(guilds: &[Guild]) {
 		.map(|g| CachedGuild {
 			id: g.id.clone(),
 			name: g.name.clone(),
+			icon_url: g.icon_url.clone().filter(|u| !u.is_empty()),
 		})
 		.collect();
 	cached.sort_by_key(|x| x.name.to_lowercase());

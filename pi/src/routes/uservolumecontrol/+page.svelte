@@ -8,6 +8,7 @@
 	import ApplicationSettings from "$lib/ApplicationSettings.svelte";
 
 	type UserVolumeControlActionType = "Increase" | "Decrease" | "Set" | "Mute";
+	type AvatarStyle = "Full" | "Circle" | "Off";
 
 	interface User {
 		id: string;
@@ -34,6 +35,11 @@
 	let currentStepSize = $derived(
 		$actionSettings.step_size ?? DEFAULT_STEP_SIZE,
 	);
+	let avatarStyle: AvatarStyle = $derived(
+		$actionSettings.avatar_style ?? "Full",
+	);
+	let showBadge: boolean = $derived($actionSettings.show_badge ?? false);
+
 	let currentSetVolume = $derived(
 		$actionSettings.set_volume ?? DEFAULT_SET_VOLUME,
 	);
@@ -70,6 +76,17 @@
 	function updateStepSize(event: Event) {
 		const step_size = parseInt((event.target as HTMLInputElement).value);
 		$actionSettings = { ...$actionSettings, step_size };
+	}
+
+	function updateAvatarStyle(event: Event) {
+		const avatar_style = (event.target as HTMLSelectElement)
+			.value as AvatarStyle;
+		$actionSettings = { ...$actionSettings, avatar_style };
+	}
+
+	function updateShowBadge(event: Event) {
+		const show_badge = (event.target as HTMLInputElement).checked;
+		$actionSettings = { ...$actionSettings, show_badge };
 	}
 
 	function updateSetVolume(event: Event) {
@@ -149,6 +166,35 @@
 				/>
 				<span>{currentStepSize}%</span>
 			</div>
+		</div>
+	{/if}
+
+	<div class="grid grid-cols-[250px_1fr] items-center">
+		<label for="avatarStyle" class="text-sm">Avatar Style</label>
+		<div class="select-wrapper">
+			<select
+				id="avatarStyle"
+				value={avatarStyle}
+				onchange={updateAvatarStyle}
+				class="w-full"
+			>
+				<option value="Full">Full button</option>
+				<option value="Circle">Circle</option>
+				<option value="Off">Off (default icon)</option>
+			</select>
+		</div>
+	</div>
+
+	{#if avatarStyle !== "Off" && $actionInfo?.payload.controller !== "Encoder"}
+		<div class="grid grid-cols-[250px_1fr] items-center">
+			<label for="showBadge" class="text-sm">Show Action Badge</label>
+			<input
+				id="showBadge"
+				type="checkbox"
+				checked={showBadge}
+				onchange={updateShowBadge}
+				class="h-4 w-4 cursor-pointer justify-self-start"
+			/>
 		</div>
 	{/if}
 </div>
