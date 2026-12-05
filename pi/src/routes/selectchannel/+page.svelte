@@ -24,6 +24,8 @@
 
 	let selectedGuild = $derived($actionSettings.guild_id ?? "");
 	let selectedChannel = $derived($actionSettings.channel_id ?? "");
+	let iconStyle = $derived($actionSettings.icon_style ?? "Full");
+	let showName = $derived($actionSettings.show_name ?? true);
 
 	eventTarget.addEventListener("sendToPropertyInspector", (event: any) => {
 		const payload = event.detail?.payload ?? {};
@@ -61,6 +63,16 @@
 		channels = [];
 		loadingChannels = true;
 		sendToPlugin({ action: "request_channels", guild_id: selectedGuild });
+	}
+
+	function updateIconStyle(event: Event) {
+		const icon_style = (event.target as HTMLSelectElement).value;
+		$actionSettings = { ...$actionSettings, icon_style };
+	}
+
+	function updateShowName(event: Event) {
+		const show_name = (event.target as HTMLInputElement).checked;
+		$actionSettings = { ...$actionSettings, show_name };
 	}
 
 	function updateChannel(event: Event) {
@@ -114,6 +126,33 @@
 				{/if}
 			</select>
 		</div>
+	</div>
+
+	<div class="grid grid-cols-[250px_1fr] items-center">
+		<label for="iconStyle" class="text-sm">Server Icon</label>
+		<div class="select-wrapper">
+			<select
+				id="iconStyle"
+				value={iconStyle}
+				onchange={updateIconStyle}
+				class="w-full"
+			>
+				<option value="Full">Full button</option>
+				<option value="Circle">Circle</option>
+				<option value="Off">Off (default icon)</option>
+			</select>
+		</div>
+	</div>
+
+	<div class="grid grid-cols-[250px_1fr] items-center">
+		<label for="showName" class="text-sm">Show Channel Name</label>
+		<input
+			id="showName"
+			type="checkbox"
+			checked={showName}
+			onchange={updateShowName}
+			class="h-4 w-4 cursor-pointer justify-self-start"
+		/>
 	</div>
 </div>
 
