@@ -36,7 +36,8 @@ impl ChannelKind {
 			| ChannelType::GuildCategory
 			| ChannelType::GuildDirectory
 			| ChannelType::GuildForum
-			| ChannelType::GuildMedia => false,
+			| ChannelType::GuildMedia
+			| ChannelType::Unknown => false,
 		}
 	}
 }
@@ -300,5 +301,24 @@ impl Action for VoiceChannelAction {
 		}
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn channel_list_with_unknown_type_parses() {
+		use discord_ipc_rust::models::receive::commands::ReturnedCommand;
+		let cmd: ReturnedCommand = serde_json::from_str(
+			r#"{"cmd":"GET_CHANNELS","data":{"channels":[{"id":"1","name":"general","type":0},{"id":"2","name":"new","type":20}]}}"#,
+		)
+		.unwrap();
+		let ReturnedCommand::GetChannels { channels } = cmd else {
+			panic!()
+		};
+		assert!(ChannelKind::Text.matches(&channels[0].channel_type));
+		assert!(!ChannelKind::Text.matches(&channels[1].channel_type));
 	}
 }
