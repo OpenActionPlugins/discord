@@ -42,11 +42,15 @@
 		const payload = event.detail?.payload ?? {};
 
 		if (Array.isArray(payload.users)) {
-			users = payload.users;
-			if (
-				(!selectedUser || !users.some((c) => c.id === selectedUser)) &&
-				users.length > 0
-			) {
+			// Keep the saved user even when they are not in the channel right now.
+			users =
+				selectedUser && !payload.users.some((c: User) => c.id === selectedUser)
+					? [
+							{ id: selectedUser, nick: "Saved user (not in channel)" },
+							...payload.users,
+						]
+					: payload.users;
+			if (!selectedUser && users.length > 0) {
 				$actionSettings = { ...$actionSettings, user_id: users[0].id };
 			}
 		}
