@@ -1,4 +1,5 @@
 pub mod audio_device_utils;
+pub mod avatar;
 pub mod set_audio_device;
 mod user_volume_control;
 mod volume_control;
