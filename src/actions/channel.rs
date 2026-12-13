@@ -36,7 +36,8 @@ impl ChannelKind {
 			| ChannelType::GuildCategory
 			| ChannelType::GuildDirectory
 			| ChannelType::GuildForum
-			| ChannelType::GuildMedia => false,
+			| ChannelType::GuildMedia
+			| ChannelType::Unknown => false,
 		}
 	}
 }

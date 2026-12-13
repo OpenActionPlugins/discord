@@ -214,7 +214,7 @@ dependencies = [
 [[package]]
 name = "discord-ipc-rust"
 version = "0.1.4"
-source = "git+https://github.com/nekename/discord-ipc-rust.git#df2d0d6b165d44af69dbb9acfc973732538c0435"
+source = "git+https://github.com/nekename/discord-ipc-rust.git#34f40341a61f4bd8bd9881949e026e2187f2cf8d"
 dependencies = [
  "serde",
  "serde_json",
