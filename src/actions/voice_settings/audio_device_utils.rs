@@ -84,6 +84,7 @@ impl From<AudioDeviceWrapper> for SetVoiceSettingsArgs {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct UserVoiceSettings {
 	pub nick: String,
+	pub avatar: Option<String>,
 	pub volume: f32,
 	pub mute: bool,
 	pub self_mute: bool,
@@ -95,6 +96,7 @@ pub struct UserVoiceSettings {
 impl From<VoiceStateData> for UserVoiceSettings {
 	fn from(value: VoiceStateData) -> Self {
 		Self {
+			avatar: value.user.as_ref().and_then(|u| u.avatar.clone()),
 			nick: value.nick,
 			volume: value.volume,
 			mute: value.mute,

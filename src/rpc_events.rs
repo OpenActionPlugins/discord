@@ -83,9 +83,16 @@ pub async fn handle_rpc_event(item: ReceivedItem) {
 			ReturnedCommand::GetGuilds { guilds } => {
 				crate::cache::update_guild_cache(&guilds).await;
 				crate::actions::channel::send_guilds_to_pi(None).await;
+				crate::actions::channel::refresh_channel_keys().await;
 			}
 			ReturnedCommand::GetChannels { channels } => {
+				crate::actions::channel::remember_channel_names(&channels).await;
 				crate::actions::channel::send_channels_to_pi(&channels).await;
+			}
+			ReturnedCommand::GetChannel(channel) => {
+				crate::actions::channel::remember_channel_names(std::slice::from_ref(&channel))
+					.await;
+				crate::actions::channel::refresh_channel_keys().await;
 			}
 			ReturnedCommand::GetSelectedVoiceChannel(channel) => {
 				let channel_id = channel.map(|c| c.id);

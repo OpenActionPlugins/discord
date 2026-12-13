@@ -1,4 +1,5 @@
 use super::audio_device_utils::AudioDeviceType;
+use super::avatar::AvatarStyle;
 
 use crate::actions::audio_device_utils::user_voice_settings_map;
 use crate::client::discord_client;
@@ -7,7 +8,7 @@ use discord_ipc_rust::models::send::commands::{SentCommand, SetUserVoiceSettings
 use openaction::{Action, ActionUuid, Instance, OpenActionResult, async_trait};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Debug)]
 pub enum UserVolumeControlActionType {
 	#[default]
 	Increase,
@@ -23,6 +24,8 @@ pub struct UserVolumeControlSettings {
 	pub step_size: u8,
 	pub set_volume: u8,
 	pub user_id: Option<String>,
+	pub avatar_style: AvatarStyle,
+	pub show_badge: bool,
 }
 
 impl Default for UserVolumeControlSettings {
@@ -32,6 +35,8 @@ impl Default for UserVolumeControlSettings {
 			step_size: 5,
 			set_volume: 100,
 			user_id: None,
+			avatar_style: AvatarStyle::default(),
+			show_badge: false,
 		}
 	}
 }
@@ -137,16 +142,18 @@ impl Action for UserVolumeControlAction {
 	async fn will_appear(
 		&self,
 		instance: &Instance,
-		_settings: &Self::Settings,
+		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		super::avatar::update_avatar(instance, settings, true).await;
 		send_users_to_pi(instance).await
 	}
 
 	async fn did_receive_settings(
 		&self,
 		instance: &Instance,
-		_settings: &Self::Settings,
+		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		super::avatar::update_avatar(instance, settings, false).await;
 		send_users_to_pi(instance).await
 	}
 

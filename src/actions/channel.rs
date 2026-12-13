@@ -1,11 +1,12 @@
-use crate::cache::{CachedGuild, guild_cache, refresh_guild_cache};
+use crate::actions::voice_settings::avatar::{self, AvatarStyle};
+use crate::cache::{CachedGuild, channel_name_cache, guild_cache, refresh_guild_cache};
 use crate::client::{current_voice_channel, discord_client};
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use discord_ipc_rust::models::send::commands::{
-	GetChannelsArgs, SelectTextChannelArgs, SelectVoiceChannelArgs, SentCommand,
+	GetChannelArgs, GetChannelsArgs, SelectTextChannelArgs, SelectVoiceChannelArgs, SentCommand,
 };
 use discord_ipc_rust::models::shared::{Channel, ChannelType};
 use openaction::{
@@ -156,10 +157,215 @@ impl PiRequest {
 	}
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct ChannelActionSettings {
 	pub guild_id: String,
 	pub channel_id: String,
+	pub icon_style: AvatarStyle,
+	pub show_name: bool,
+}
+
+impl Default for ChannelActionSettings {
+	fn default() -> Self {
+		Self {
+			guild_id: String::new(),
+			channel_id: String::new(),
+			icon_style: AvatarStyle::default(),
+			show_name: true,
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Server icon + channel name on the key
+// ---------------------------------------------------------------------------
+
+fn pending_channel_lookups() -> &'static RwLock<std::collections::HashSet<String>> {
+	static PENDING: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
+	PENDING.get_or_init(Default::default)
+}
+
+pub async fn remember_channel_names(channels: &[Channel]) {
+	let mut cache = channel_name_cache().write().await;
+	let mut pending = pending_channel_lookups().write().await;
+	for channel in channels {
+		pending.remove(&channel.id);
+		if let Some(name) = &channel.name {
+			cache.insert(channel.id.clone(), name.clone());
+		}
+	}
+}
+
+/// Asks every visible text/voice channel key to redraw (via didReceiveSettings).
+pub async fn refresh_channel_keys() {
+	for instance in visible_instances(TextChannelAction::UUID)
+		.await
+		.into_iter()
+		.chain(visible_instances(VoiceChannelAction::UUID).await)
+	{
+		let _ = instance.get_settings().await;
+	}
+}
+
+async fn lookup_channel_name(channel_id: &str) -> Option<String> {
+	if let Some(name) = channel_name_cache().read().await.get(channel_id) {
+		return Some(name.clone());
+	}
+	if !pending_channel_lookups()
+		.write()
+		.await
+		.insert(channel_id.to_owned())
+	{
+		return None; // already asked
+	}
+	let mut client_lock = discord_client().write().await;
+	if let Some(client) = client_lock.as_mut()
+		&& let Err(e) = client
+			.emit_command(&SentCommand::GetChannel(GetChannelArgs {
+				channel_id: channel_id.to_owned(),
+			}))
+			.await
+	{
+		log::error!("Failed to request channel {}: {}", channel_id, e);
+	}
+	if client_lock.is_none() {
+		// Not connected yet; try again on the next refresh.
+		pending_channel_lookups().write().await.remove(channel_id);
+	}
+	None
+}
+
+/// Turns Discord's icon URL into a PNG URL at a size suited to keys.
+fn png_icon_url(url: &str) -> String {
+	let base = url.split('?').next().unwrap_or(url);
+	let base = match base.rsplit_once('.') {
+		Some((stem, ext)) if ext.len() <= 4 && !stem.ends_with('/') => stem,
+		_ => base,
+	};
+	format!("{base}.png?size=256")
+}
+
+/// Splits a channel name over lines so it fits on a key.
+fn wrap_title(name: &str, max: usize) -> String {
+	let mut lines: Vec<String> = Vec::new();
+	let mut line = String::new();
+	// Break after separators so "music-requests" becomes "music-" / "requests".
+	let mut word = String::new();
+	let mut words = Vec::new();
+	for ch in name.chars() {
+		word.push(ch);
+		if matches!(ch, '-' | '_' | ' ') {
+			words.push(std::mem::take(&mut word));
+		}
+	}
+	if !word.is_empty() {
+		words.push(word);
+	}
+	for w in words {
+		if !line.is_empty() && line.chars().count() + w.trim_end().chars().count() > max {
+			lines.push(std::mem::take(&mut line).trim_end().to_owned());
+		}
+		line.push_str(&w);
+	}
+	if !line.trim().is_empty() {
+		lines.push(line.trim_end().to_owned());
+	}
+	lines.join("\n")
+}
+
+async fn update_channel_key(
+	instance: &Instance,
+	settings: &ChannelActionSettings,
+	kind: ChannelKind,
+	force: bool,
+) {
+	// Title: the channel name.
+	let title = if settings.show_name && !settings.channel_id.is_empty() {
+		lookup_channel_name(&settings.channel_id)
+			.await
+			.map(|name| match kind {
+				ChannelKind::Text => wrap_title(&format!("#{name}"), 9),
+				ChannelKind::Voice => wrap_title(&name, 9),
+			})
+	} else {
+		None
+	};
+
+	// Image: the server icon.
+	let icon = if settings.icon_style == AvatarStyle::Off || settings.guild_id.is_empty() {
+		None
+	} else {
+		let live = guild_cache()
+			.read()
+			.await
+			.iter()
+			.find(|g| g.id == settings.guild_id)
+			.and_then(|g| g.icon_url.clone())
+			.map(|url| (url.clone(), png_icon_url(&url)));
+		avatar::cached_image(&format!("guild-{}", settings.guild_id), live).await
+	};
+
+	let signature = format!(
+		"{:?}|{:?}|{:?}",
+		title,
+		icon.as_ref().map(|(key, _)| key),
+		settings.icon_style
+	);
+	let instance_key = instance.instance_id.to_string();
+	if !force && avatar::last_sent().read().await.get(&instance_key) == Some(&signature) {
+		return;
+	}
+
+	let _ = instance.set_title(title.clone(), None).await;
+
+	match icon {
+		Some((_, bytes)) => {
+			let style = settings.icon_style;
+			let voice = matches!(kind, ChannelKind::Voice);
+			let rendered = tokio::task::spawn_blocking(move || {
+				let normal =
+					avatar::render(&bytes, style, None, false).map(|p| avatar::to_data_url(&p));
+				let active = if voice {
+					avatar::render(&bytes, style, None, true).map(|p| avatar::to_data_url(&p))
+				} else {
+					None
+				};
+				(normal, active)
+			})
+			.await
+			.unwrap_or((None, None));
+
+			match (kind, rendered) {
+				(ChannelKind::Voice, (Some(normal), Some(active))) => {
+					let _ = instance.set_image(Some(normal), Some(0)).await;
+					let _ = instance.set_image(Some(active), Some(1)).await;
+				}
+				(_, (Some(normal), _)) => {
+					let _ = instance.set_image(Some(normal), None).await;
+				}
+				_ => clear_image(instance, kind).await,
+			}
+		}
+		None => clear_image(instance, kind).await,
+	}
+
+	avatar::last_sent()
+		.write()
+		.await
+		.insert(instance_key, signature);
+}
+
+async fn clear_image(instance: &Instance, kind: ChannelKind) {
+	match kind {
+		ChannelKind::Voice => {
+			let _ = instance.set_image(None::<String>, Some(0)).await;
+			let _ = instance.set_image(None::<String>, Some(1)).await;
+		}
+		ChannelKind::Text => {
+			let _ = instance.set_image(None::<String>, None).await;
+		}
+	}
 }
 
 pub struct TextChannelAction;
@@ -167,6 +373,24 @@ pub struct TextChannelAction;
 impl Action for TextChannelAction {
 	const UUID: ActionUuid = "me.amankhanna.oadiscord.textchannel";
 	type Settings = ChannelActionSettings;
+
+	async fn will_appear(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		update_channel_key(instance, settings, ChannelKind::Text, true).await;
+		Ok(())
+	}
+
+	async fn did_receive_settings(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		update_channel_key(instance, settings, ChannelKind::Text, false).await;
+		Ok(())
+	}
 
 	async fn property_inspector_did_appear(
 		&self,
@@ -237,6 +461,7 @@ impl Action for VoiceChannelAction {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		update_channel_key(instance, settings, ChannelKind::Voice, true).await;
 		sync_voice_channel_state(instance, settings).await
 	}
 
@@ -245,6 +470,7 @@ impl Action for VoiceChannelAction {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		update_channel_key(instance, settings, ChannelKind::Voice, false).await;
 		sync_voice_channel_state(instance, settings).await
 	}
 
@@ -300,5 +526,25 @@ impl Action for VoiceChannelAction {
 		}
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn wraps_and_urls() {
+		assert_eq!(wrap_title("#general", 9), "#general");
+		assert_eq!(wrap_title("#music-requests", 9), "#music-\nrequests");
+		assert_eq!(wrap_title("Gaming Lounge 2", 9), "Gaming\nLounge 2");
+		assert_eq!(
+			png_icon_url("https://cdn.discordapp.com/icons/1/abc.webp?size=128"),
+			"https://cdn.discordapp.com/icons/1/abc.png?size=256"
+		);
+		assert_eq!(
+			png_icon_url("https://cdn.discordapp.com/icons/1/abc"),
+			"https://cdn.discordapp.com/icons/1/abc.png?size=256"
+		);
 	}
 }
