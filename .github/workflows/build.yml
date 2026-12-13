@@ -74,3 +74,59 @@ jobs:
           name: ${{ steps.rename_win.outputs.artifact_name || steps.rename_unix.outputs.artifact_name }}
           path: ${{ steps.rename_win.outputs.artifact_name || steps.rename_unix.outputs.artifact_name }}
           compression-level: 0
+
+  package:
+    name: Package plugin
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        if: hashFiles('pi/package.json') != ''
+        uses: denoland/setup-deno@v2
+
+      - name: Build property inspector
+        if: hashFiles('pi/package.json') != ''
+        working-directory: pi
+        run: |
+          deno install --frozen
+          deno task build
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Create plugin archive
+        id: archive
+        run: |
+          PLUGIN_ID=$(jq -r '.Actions[0].UUID | sub("\\.[^.]+$"; "")' assets/manifest.json)
+          VERSION=$(jq -r '.Version' assets/manifest.json)
+          cp -r assets "$PLUGIN_ID.sdPlugin"
+          chmod +x binaries/*
+          cp binaries/* "$PLUGIN_ID.sdPlugin/"
+          zip -r "$PLUGIN_ID.zip" "$PLUGIN_ID.sdPlugin"
+          echo "archive=$PLUGIN_ID.zip" >> $GITHUB_OUTPUT
+          echo "tag=v$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Upload archive to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.archive.outputs.archive }}
+          TAG: ${{ steps.archive.outputs.tag }}
+        run: |
+          if IS_DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "::error::Release $TAG has already been published"
+              exit 1
+            fi
+            gh release upload "$TAG" "$ARCHIVE" --clobber
+          else
+            gh release create "$TAG" "$ARCHIVE" --draft --target "$GITHUB_SHA" --notes ""
+          fi
